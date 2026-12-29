@@ -1,0 +1,6 @@
+{
+  "name": "GEELY",
+  "description": "Painel rápido de telemetria, bateria, combustível, pneus, carga e consumo real para Geely EX5 EM-i",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

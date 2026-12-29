@@ -1,0 +1,19 @@
+<resources>
+    <string name="app_name">GEELY</string>
+    <string name="nav_dashboard">Painel</string>
+    <string name="nav_energy">Energia</string>
+    <string name="nav_tires">Pneus</string>
+    <string name="nav_connection">Conexão</string>
+    <string name="action_sync">Atualizar</string>
+    <string name="action_new_snapshot">Nova leitura</string>
+    <string name="action_log_charge">Registrar carga</string>
+    <string name="action_log_fuel">Abastecimento</string>
+    <string name="status_offline_ready">Cache local instantâneo</string>
+    <string name="status_connected">Conectado à ponte</string>
+    <string name="cd_vehicle_hero">Geely EX5 EM-i branco em estúdio</string>
+    <string name="cd_vehicle_topdown">Vista superior do Geely EX5 EM-i com pressão dos quatro pneus</string>
+    <string name="cd_refresh">Atualizar telemetria do veículo</string>
+    <string name="cd_add_entry">Adicionar registro de leitura, carga ou abastecimento</string>
+    <string name="cd_delete_entry">Remover registro</string>
+    <string name="cd_toggle_theme">Alternar tema claro ou escuro</string>
+</resources>
