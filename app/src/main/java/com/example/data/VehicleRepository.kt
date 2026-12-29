@@ -111,6 +111,35 @@ class VehicleRepository(
         readOnlyMode: Boolean
     ) = settingsStore.updateBridgeConfig(url, token, entityPrefix, readOnlyMode)
 
+    suspend fun loginGeelyWithPassword(
+        region: GeelyRegion,
+        email: String,
+        password: String
+    ): DirectAuthResult {
+        val current = secureStore.readGeelySession()
+        val result = geelyClient.loginWithPassword(
+            region = region,
+            email = email,
+            password = password,
+            certFile = secureStore.getClientCertificateFile(),
+            certPassword = current.clientCertPassword
+        )
+        if (result is DirectAuthResult.Authenticated) {
+            secureStore.saveGeelySession(
+                current.copy(
+                    region = region,
+                    email = email,
+                    vin = result.detectedVin.orEmpty().ifBlank { current.vin },
+                    userId = result.userId,
+                    accessToken = result.accessToken,
+                    refreshToken = result.refreshToken
+                )
+            )
+            settingsStore.setConnectionMode(ConnectionMode.DIRECT_GEELY)
+        }
+        return result
+    }
+
     suspend fun requestGeelyOtp(region: GeelyRegion, email: String): DirectAuthResult {
         val current = secureStore.readGeelySession()
         secureStore.saveGeelySession(current.copy(region = region, email = email))
@@ -126,7 +155,7 @@ class VehicleRepository(
         region: GeelyRegion,
         email: String,
         otpCode: String,
-        vin: String
+        vin: String = ""
     ): DirectAuthResult {
         val current = secureStore.readGeelySession()
         val result = geelyClient.exchangeEmailOtp(
@@ -141,7 +170,7 @@ class VehicleRepository(
                 current.copy(
                     region = region,
                     email = email,
-                    vin = vin.ifBlank { result.detectedVin.orEmpty() },
+                    vin = result.detectedVin.orEmpty().ifBlank { vin.ifBlank { current.vin } },
                     userId = result.userId,
                     accessToken = result.accessToken,
                     refreshToken = result.refreshToken

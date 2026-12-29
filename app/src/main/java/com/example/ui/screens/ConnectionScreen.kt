@@ -64,8 +64,9 @@ import com.example.ui.viewmodel.TelemetryUiState
 fun ConnectionScreen(
     state: TelemetryUiState,
     onSelectMode: (ConnectionMode) -> Unit,
+    onLoginPassword: (GeelyRegion, String, String) -> Unit,
     onRequestGeelyOtp: (GeelyRegion, String) -> Unit,
-    onVerifyGeelyOtp: (GeelyRegion, String, String, String) -> Unit,
+    onVerifyGeelyOtp: (GeelyRegion, String, String) -> Unit,
     onSaveDirectToken: (GeelyRegion, String, String, String) -> Unit,
     onImportCert: (ByteArray, String) -> Unit,
     onLogoutGeely: () -> Unit,
@@ -91,7 +92,10 @@ fun ConnectionScreen(
 
     // Direct Geely state
     var region by remember(session.region) { mutableStateOf(session.region) }
+    var usePasswordLogin by remember { mutableStateOf(true) }
     var email by remember(session.email) { mutableStateOf(session.email) }
+    var password by remember { mutableStateOf("") }
+    var showPassword by remember { mutableStateOf(false) }
     var otpCode by remember { mutableStateOf("") }
     var vin by remember(session.vin) { mutableStateOf(session.vin) }
     var showAdvancedDirect by remember { mutableStateOf(false) }
@@ -268,6 +272,29 @@ fun ConnectionScreen(
                             }
                         }
 
+                        // Login method toggle: Password (default) vs Email OTP
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            FilterChip(
+                                selected = usePasswordLogin,
+                                onClick = { usePasswordLogin = true },
+                                label = { Text("E-mail e senha", maxLines = 1) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("login_method_password")
+                            )
+                            FilterChip(
+                                selected = !usePasswordLogin,
+                                onClick = { usePasswordLogin = false },
+                                label = { Text("Código por e-mail", maxLines = 1) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("login_method_otp")
+                            )
+                        }
+
                         OutlinedTextField(
                             value = email,
                             onValueChange = { email = it },
@@ -281,72 +308,134 @@ fun ConnectionScreen(
                                 .testTag("geely_email_input")
                         )
 
-                        OutlinedTextField(
-                            value = vin,
-                            onValueChange = { vin = it.uppercase().take(17) },
-                            label = { Text("Chassi / VIN (17 caracteres)") },
-                            placeholder = { Text("Ex: L6T...") },
-                            singleLine = true,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("geely_vin_input")
-                        )
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Button(
-                                onClick = { onRequestGeelyOtp(region, email) },
-                                enabled = !state.isSyncing,
+                        if (usePasswordLogin) {
+                            OutlinedTextField(
+                                value = password,
+                                onValueChange = { password = it },
+                                label = { Text("Senha da conta Geely") },
+                                leadingIcon = { Icon(Icons.Rounded.Key, contentDescription = null) },
+                                visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                                trailingIcon = {
+                                    IconButton(onClick = { showPassword = !showPassword }) {
+                                        Icon(
+                                            imageVector = if (showPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                            contentDescription = if (showPassword) "Ocultar senha" else "Mostrar senha"
+                                        )
+                                    }
+                                },
+                                singleLine = true,
                                 modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("request_otp_button")
+                                    .fillMaxWidth()
+                                    .testTag("geely_password_input")
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                if (state.isSyncing) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(16.dp),
-                                        strokeWidth = 2.dp,
-                                        color = MaterialTheme.colorScheme.onPrimary
-                                    )
-                                } else {
-                                    Text("Enviar código", maxLines = 1)
-                                }
-                            }
-                            if (session.hasActiveToken) {
-                                OutlinedButton(
-                                    onClick = onTestSync,
-                                    enabled = !state.isSyncing,
-                                    modifier = Modifier.weight(1f)
+                                Button(
+                                    onClick = {
+                                        val pw = password
+                                        password = ""
+                                        onLoginPassword(region, email, pw)
+                                    },
+                                    enabled = !state.isSyncing && email.isNotBlank() && password.isNotBlank(),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("geely_login_button")
                                 ) {
-                                    Icon(Icons.Rounded.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Text(" Atualizar", maxLines = 1)
+                                    if (state.isSyncing) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(16.dp),
+                                            strokeWidth = 2.dp,
+                                            color = MaterialTheme.colorScheme.onPrimary
+                                        )
+                                    } else {
+                                        Icon(Icons.Rounded.VerifiedUser, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Text(" Entrar", maxLines = 1)
+                                    }
                                 }
+                                if (session.hasActiveToken) {
+                                    OutlinedButton(
+                                        onClick = onTestSync,
+                                        enabled = !state.isSyncing,
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(Icons.Rounded.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Text(" Atualizar", maxLines = 1)
+                                    }
+                                }
+                            }
+                        } else {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Button(
+                                    onClick = { onRequestGeelyOtp(region, email) },
+                                    enabled = !state.isSyncing,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("request_otp_button")
+                                ) {
+                                    if (state.isSyncing) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(16.dp),
+                                            strokeWidth = 2.dp,
+                                            color = MaterialTheme.colorScheme.onPrimary
+                                        )
+                                    } else {
+                                        Text("Enviar código", maxLines = 1)
+                                    }
+                                }
+                                if (session.hasActiveToken) {
+                                    OutlinedButton(
+                                        onClick = onTestSync,
+                                        enabled = !state.isSyncing,
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(Icons.Rounded.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Text(" Atualizar", maxLines = 1)
+                                    }
+                                }
+                            }
+
+                            OutlinedTextField(
+                                value = otpCode,
+                                onValueChange = { otpCode = it.filter(Char::isDigit).take(6) },
+                                label = { Text("Código de 6 dígitos (e-mail)") },
+                                leadingIcon = { Icon(Icons.Rounded.Key, contentDescription = null) },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("geely_otp_input")
+                            )
+
+                            Button(
+                                onClick = { onVerifyGeelyOtp(region, email, otpCode) },
+                                enabled = !state.isSyncing && otpCode.length == 6,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("verify_otp_button")
+                            ) {
+                                Icon(Icons.Rounded.VerifiedUser, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Text(" Validar código e conectar")
                             }
                         }
 
-                        OutlinedTextField(
-                            value = otpCode,
-                            onValueChange = { otpCode = it.filter(Char::isDigit).take(6) },
-                            label = { Text("Código de 6 dígitos (e-mail)") },
-                            leadingIcon = { Icon(Icons.Rounded.Key, contentDescription = null) },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            singleLine = true,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("geely_otp_input")
-                        )
-
-                        Button(
-                            onClick = { onVerifyGeelyOtp(region, email, otpCode, vin) },
-                            enabled = !state.isSyncing && otpCode.length == 6,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("verify_otp_button")
-                        ) {
-                            Icon(Icons.Rounded.VerifiedUser, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Text(" Validar código e conectar")
+                        if (session.vin.isNotBlank()) {
+                            Text(
+                                text = "Veículo vinculado: ${session.vin}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = evColor
+                            )
                         }
+
+                        Text(
+                            text = "Sobre o QR code do carro: ele serve para vincular o veículo à sua conta no app oficial. Depois disso, não precisa informar chassi/VIN — basta entrar aqui com seu e-mail e senha.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
 
                         // Transparent real server feedback
                         state.directAuthMessage?.let { msg ->
@@ -363,16 +452,25 @@ fun ConnectionScreen(
                             }
                         }
 
-                        // Advanced: import token / mTLS certificate (.p12)
+                        // Advanced: import token / mTLS certificate (.p12) / optional VIN override
                         TextButton(
                             onClick = { showAdvancedDirect = !showAdvancedDirect },
                             modifier = Modifier.align(Alignment.Start)
                         ) {
-                            Text(if (showAdvancedDirect) "Ocultar avançado (Token / mTLS)" else "Avançado: Token ou certificado mTLS (.p12)")
+                            Text(if (showAdvancedDirect) "Ocultar avançado" else "Avançado: Token, certificado mTLS ou VIN")
                         }
 
                         AnimatedVisibility(visible = showAdvancedDirect) {
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                OutlinedTextField(
+                                    value = vin,
+                                    onValueChange = { vin = it.uppercase().take(17) },
+                                    label = { Text("VIN manual (opcional — detectado após login)") },
+                                    singleLine = true,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("geely_vin_input")
+                                )
                                 OutlinedTextField(
                                     value = manualToken,
                                     onValueChange = { manualToken = it },

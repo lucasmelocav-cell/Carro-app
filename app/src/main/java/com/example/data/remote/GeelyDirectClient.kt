@@ -157,6 +157,119 @@ class GeelyDirectClient {
         }
     }
 
+    suspend fun loginWithPassword(
+        region: GeelyRegion,
+        email: String,
+        password: String,
+        certFile: File?,
+        certPassword: String
+    ): DirectAuthResult = withContext(Dispatchers.IO) {
+        val cleanEmail = email.trim()
+        if (!cleanEmail.contains("@") || !cleanEmail.contains(".")) {
+            return@withContext DirectAuthResult.Error("Informe um e-mail válido da sua conta Geely.")
+        }
+        if (password.length < 4) {
+            return@withContext DirectAuthResult.Error("Digite a senha da sua conta Geely.")
+        }
+
+        val url = "${region.authBaseUrl}/auth/account/session/secure?identity_type=geelyos"
+        if (!isAllowedGeelyUrl(url)) {
+            return@withContext DirectAuthResult.Error("Servidor regional inválido.")
+        }
+
+        val bodyJson = mapAdapter.toJson(
+            mapOf(
+                "email" to cleanEmail,
+                "account" to cleanEmail,
+                "password" to password,
+                "region" to region.countryCode,
+                "grantType" to "password"
+            )
+        )
+
+        val request = Request.Builder()
+            .url(url)
+            .header("Content-Type", "application/json; charset=utf-8")
+            .header("Accept", "application/json")
+            .header("X-App-Id", "com.geely.global.em")
+            .header("X-Device-Identifier", deviceId)
+            .header("X-Timestamp", System.currentTimeMillis().toString())
+            .post(bodyJson.toRequestBody(jsonMediaType))
+            .build()
+
+        return@withContext try {
+            val httpClient = buildClient(certFile, certPassword)
+            httpClient.newCall(request).execute().use { response ->
+                val raw = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    val reason = when {
+                        raw.contains("captcha", ignoreCase = true) ->
+                            "o servidor pediu captcha de verificação (GeeTest)"
+                        response.code == 401 ->
+                            "e-mail/senha recusados ou assinatura do app oficial exigida"
+                        else ->
+                            "assinatura privada / certificado mTLS ou verificação adicional exigida"
+                    }
+                    return@use DirectAuthResult.NeedsVerificationOrBridge(
+                        "Não foi possível concluir o login direto (HTTP ${response.code}): $reason. Se persistir, use a aba Home Assistant (que lida com captcha/certificado automaticamente)."
+                    )
+                }
+                val parsed = runCatching { mapAdapter.fromJson(raw) }.getOrNull().orEmpty()
+                val data = (parsed["data"] as? Map<*, *>) ?: parsed
+                val access = (data["accessToken"] ?: data["access_token"] ?: data["token"])?.toString().orEmpty()
+                val refresh = (data["refreshToken"] ?: data["refresh_token"])?.toString().orEmpty()
+                val uid = (data["userId"] ?: data["user_id"])?.toString().orEmpty()
+                if (access.isBlank()) {
+                    DirectAuthResult.NeedsVerificationOrBridge(
+                        "O servidor respondeu sem token de sessão (pode exigir captcha GeeTest ou confirmação no app oficial)."
+                    )
+                } else {
+                    val detectedVin = fetchPrimaryVin(httpClient, region, access)
+                    DirectAuthResult.Authenticated(
+                        accessToken = access,
+                        refreshToken = refresh,
+                        userId = uid,
+                        detectedVin = detectedVin
+                    )
+                }
+            }
+        } catch (e: Exception) {
+            DirectAuthResult.Error("Falha ao conectar em ${region.authBaseUrl.removePrefix("https://")}: ${e.message ?: "verifique sua internet"}")
+        }
+    }
+
+    private fun fetchPrimaryVin(
+        httpClient: OkHttpClient,
+        region: GeelyRegion,
+        accessToken: String
+    ): String? {
+        val candidates = listOf(
+            "${region.telematicsBaseUrl}/geelyTCAccess/tcservices/vehicle/list",
+            "${region.authBaseUrl}/geelyTCAccess/tcservices/vehicle/list"
+        )
+        for (url in candidates) {
+            if (!isAllowedGeelyUrl(url)) continue
+            val req = Request.Builder()
+                .url(url)
+                .header("Authorization", "Bearer $accessToken")
+                .header("Accept", "application/json")
+                .header("X-App-Id", "com.geely.global.em")
+                .header("X-Device-Identifier", deviceId)
+                .header("X-Timestamp", System.currentTimeMillis().toString())
+                .get()
+                .build()
+            val found = runCatching {
+                httpClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use null
+                    val body = resp.body?.string().orEmpty()
+                    Regex("\\b[A-HJ-NPR-Z0-9]{17}\\b").find(body)?.value
+                }
+            }.getOrNull()
+            if (!found.isNullOrBlank()) return found
+        }
+        return null
+    }
+
     suspend fun exchangeEmailOtp(
         region: GeelyRegion,
         email: String,
@@ -196,7 +309,8 @@ class GeelyDirectClient {
             .build()
 
         return@withContext try {
-            buildClient(certFile, certPassword).newCall(request).execute().use { response ->
+            val httpClient = buildClient(certFile, certPassword)
+            httpClient.newCall(request).execute().use { response ->
                 val raw = response.body?.string().orEmpty()
                 if (!response.isSuccessful) {
                     return@use DirectAuthResult.NeedsVerificationOrBridge(
@@ -213,10 +327,12 @@ class GeelyDirectClient {
                         "Resposta recebida sem token de sessão. Importe um token válido ou conecte via Home Assistant."
                     )
                 } else {
+                    val detectedVin = fetchPrimaryVin(httpClient, region, access)
                     DirectAuthResult.Authenticated(
                         accessToken = access,
                         refreshToken = refresh,
-                        userId = uid
+                        userId = uid,
+                        detectedVin = detectedVin
                     )
                 }
             }
@@ -230,12 +346,17 @@ class GeelyDirectClient {
         certFile: File?,
         fallback: VehicleSnapshotEntity?
     ): BridgeSyncResult = withContext(Dispatchers.IO) {
-        val cleanVin = session.vin.trim().uppercase()
         if (session.accessToken.isBlank()) {
-            return@withContext BridgeSyncResult.Error("Sessão Geely sem token ativo. Faça login ou cole um token válido.")
+            return@withContext BridgeSyncResult.Error("Sessão Geely sem token ativo. Entre com seu e-mail e senha.")
+        }
+        val httpClient = buildClient(certFile, session.clientCertPassword)
+        val cleanVin = session.vin.trim().uppercase().ifBlank {
+            fetchPrimaryVin(httpClient, session.region, session.accessToken).orEmpty()
         }
         if (cleanVin.length != 17 || !cleanVin.all { it.isLetterOrDigit() }) {
-            return@withContext BridgeSyncResult.Error("Informe o VIN válido de 17 caracteres do seu EX5 EM-i.")
+            return@withContext BridgeSyncResult.Error(
+                "Não foi possível identificar o veículo automaticamente na conta. Informe o VIN em Avançado ou use a aba Home Assistant."
+            )
         }
 
         val url = "${session.region.telematicsBaseUrl}/geelyTCAccess/tcservices/capability/$cleanVin?pageSize=2000&pageIndex=1&vehicleType=0"

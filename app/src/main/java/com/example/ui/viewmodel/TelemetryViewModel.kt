@@ -151,6 +151,34 @@ class TelemetryViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun loginGeelyWithPassword(region: GeelyRegion, email: String, password: String) {
+        viewModelScope.launch {
+            isSyncing.value = true
+            directAuthMessage.value = null
+            when (val res = repository.loginGeelyWithPassword(region, email, password)) {
+                is DirectAuthResult.Authenticated -> {
+                    directAuthMessage.value = if (!res.detectedVin.isNullOrBlank()) {
+                        "Conectado! Veículo identificado automaticamente (${res.detectedVin})."
+                    } else {
+                        "Sessão autenticada e criptografada. Toque em Atualizar para buscar os dados."
+                    }
+                    feedback.value = SyncFeedback("Conectado diretamente à Geely!")
+                }
+                is DirectAuthResult.NeedsVerificationOrBridge -> {
+                    directAuthMessage.value = res.message
+                    feedback.value = SyncFeedback("Verificação adicional exigida.", isError = true)
+                }
+                is DirectAuthResult.Error -> {
+                    directAuthMessage.value = res.message
+                    feedback.value = SyncFeedback(res.message, isError = true)
+                }
+                is DirectAuthResult.CodeRequested -> Unit
+            }
+            geelySessionFlow.value = repository.readGeelySession()
+            isSyncing.value = false
+        }
+    }
+
     fun requestGeelyOtp(region: GeelyRegion, email: String) {
         viewModelScope.launch {
             isSyncing.value = true
@@ -176,14 +204,18 @@ class TelemetryViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun verifyGeelyOtp(region: GeelyRegion, email: String, otpCode: String, vin: String) {
+    fun verifyGeelyOtp(region: GeelyRegion, email: String, otpCode: String) {
         viewModelScope.launch {
             isSyncing.value = true
             directAuthMessage.value = null
-            when (val res = repository.verifyGeelyOtp(region, email, otpCode, vin)) {
+            when (val res = repository.verifyGeelyOtp(region, email, otpCode)) {
                 is DirectAuthResult.Authenticated -> {
                     otpRequested.value = false
-                    directAuthMessage.value = "Sessão Geely autenticada e salva com criptografia no dispositivo."
+                    directAuthMessage.value = if (!res.detectedVin.isNullOrBlank()) {
+                        "Conectado! Veículo identificado (${res.detectedVin})."
+                    } else {
+                        "Sessão Geely autenticada e salva com criptografia."
+                    }
                     feedback.value = SyncFeedback("Conectado diretamente à Geely!")
                 }
                 is DirectAuthResult.NeedsVerificationOrBridge -> {

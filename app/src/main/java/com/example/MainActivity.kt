@@ -203,6 +203,7 @@ private fun Ex5PulseApp(viewModel: TelemetryViewModel) {
                         AppTab.CONNECTION -> ConnectionScreen(
                             state = state,
                             onSelectMode = viewModel::setConnectionMode,
+                            onLoginPassword = viewModel::loginGeelyWithPassword,
                             onRequestGeelyOtp = viewModel::requestGeelyOtp,
                             onVerifyGeelyOtp = viewModel::verifyGeelyOtp,
                             onSaveDirectToken = viewModel::saveDirectTokenSession,

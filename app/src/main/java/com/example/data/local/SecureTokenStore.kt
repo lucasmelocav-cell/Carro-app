@@ -63,7 +63,7 @@ data class GeelySession(
     val clientCertPassword: String = ""
 ) {
     val hasActiveToken: Boolean
-        get() = accessToken.isNotBlank() && vin.isNotBlank()
+        get() = accessToken.isNotBlank()
 }
 
 /**
